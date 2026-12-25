@@ -79,9 +79,9 @@ deposit = bank.create_deposit(
 )
 ```
 
-You get back a `code`, an `alliance_id` to send to, the `amounts` to send, and an `expires_at`. Then:
+You get back a `code`, the `alliance_id` to send **from** (your registered alliance), the `amounts` to send, and an `expires_at`. Then:
 
-1. **Send exactly those amounts** in the game, from your registered alliance to Chimera's (`deposit.alliance_id`).
+1. **Send exactly those amounts** in the game, from your registered alliance (`deposit.alliance_id`) to Chimera, alliance **15065**.
 2. **Put the code in the note, alone.** `K7FQ3MXB4RNT9WYZ` is credited. `deposit K7FQ3MXB4RNT9WYZ` is not.
 3. **Do it inside 30 minutes**, before `expires_at`.
 4. **Watch for it:** `bank.get_deposit(deposit.deposit_id).status` becomes `credited`.
@@ -366,7 +366,7 @@ Use `Chimera` for a script or a worker, and `AsyncChimera` for a Discord bot or 
 5. Run one small real deposit end to end before you let a client near it.
 6. Keep your request IDs in your own database. It is the one piece of bookkeeping that is yours, and the one that saves you after a crash.
 
-Two worked examples, `quickstart.py` and `discord_bot.py`, come with the source archive rather than the installed package. To get them without the repository:
+There are three worked examples: `quickstart.py`, `discord_bot.py`, and `test_bot`, a Discord bot you can run against the sandbox. They come with the source archive rather than the installed package. To get them without the repository:
 
 ```
 pip download --no-binary :all: --no-deps chimerakit

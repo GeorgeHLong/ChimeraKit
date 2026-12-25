@@ -9,6 +9,8 @@
 - The sandbox holds withdrawals the same way, supports `alliance_id`, and has `own_alliance_only` for a bank that may only send to
   its registered alliance.
 - The client's User-Agent carries the real version.
+- `examples/test_bot`: a Discord bot for trying every call against the sandbox.
+- The README names the right alliances for a deposit: from yours, to Chimera (15065). 0.1.1's had this wrong.
 - MIT license, tests that run against the sandbox alone, and releases built and published from GitHub.
 
 ## 0.1.1
