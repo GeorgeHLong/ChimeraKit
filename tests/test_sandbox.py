@@ -5,6 +5,8 @@ from decimal import Decimal
 import pytest
 
 from chimerakit import AccessDenied, AsyncChimera, Chimera, Conflict, Line, LimitExceeded, NotFound, new_request_id
+from chimerakit import __version__
+from chimerakit.client import _account, _headers
 from chimerakit.sandbox import ALLIANCE_ID, SANDBOX_SECRET, Sandbox
 
 ALICE = ("1100000000000000001", 111)
@@ -25,8 +27,12 @@ def fund(game, chimera, who, money="1000.00"):
     return d
 
 
+def account(chimera, who):
+    return next(a for a in chimera.iter_accounts() if str(a.discord_id) == who[0])
+
+
 def balance(chimera, who, resource="money"):
-    return next(a for a in chimera.iter_accounts() if str(a.discord_id) == who[0]).balances[resource]
+    return account(chimera, who).balances[resource]
 
 
 def test_opening_an_account_twice_is_harmless(world):
@@ -63,12 +69,19 @@ def test_a_handoff_credits_every_line(world):
     assert balance(chimera, ALICE) == Decimal("250.00") and balance(chimera, BOB, "steel") == Decimal("10.00")
 
 
-def test_a_withdrawal_debits_at_once_and_completes_on_confirmation(world):
+def test_a_withdrawal_is_held_then_sent_then_completes_on_confirmation(world):
     game, chimera = world
     fund(game, chimera, ALICE)
     w = chimera.create_withdrawal(ALICE[0], ALICE[1], {"money": "400.00"})
-    assert balance(chimera, ALICE) == Decimal("600.00") and w.alliance_id == ALLIANCE_ID
+    held = account(chimera, ALICE)
+    assert w.alliance_id == ALLIANCE_ID
+    assert held.balances["money"] == Decimal("1000.00") and held.on_the_way == {"money": Decimal("400.00")} and held.available["money"] == Decimal("600.00")
+    with pytest.raises(Conflict):
+        chimera.create_withdrawal(ALICE[0], ALICE[1], {"money": "600.01"})         # held funds cannot be spent twice
     game.send(w.withdrawal_id)
+    game.send(w.withdrawal_id)                                                     # acting it out twice takes the funds once
+    after = account(chimera, ALICE)
+    assert after.balances["money"] == after.available["money"] == Decimal("600.00") and after.on_the_way == {}
     assert chimera.get_withdrawal(w.withdrawal_id).status == "sent"
     chimera.confirm_withdrawal(w.withdrawal_id, w.code)
     assert chimera.get_withdrawal(w.withdrawal_id).status == "completed"
@@ -84,7 +97,37 @@ def test_a_withdrawal_can_name_its_alliance_and_a_retry_cannot_change_it(world):
     assert again.repeat and again.withdrawal_id == w.withdrawal_id
     with pytest.raises(Conflict):
         chimera.create_withdrawal(ALICE[0], ALICE[1], {"money": "100.00"}, request_id=rid, alliance_id=4243)
-    assert balance(chimera, ALICE) == Decimal("900.00"), "a retry debited twice"
+    assert account(chimera, ALICE).available["money"] == Decimal("900.00"), "a retry held the funds twice"
+
+
+def test_a_bank_limited_to_its_own_alliance_cannot_name_another(world):
+    game, chimera = world
+    fund(game, chimera, ALICE)
+    game.own_alliance_only = True
+    with pytest.raises(Conflict):
+        chimera.create_withdrawal(ALICE[0], ALICE[1], {"money": "1.00"}, alliance_id=4242)
+    assert chimera.create_withdrawal(ALICE[0], ALICE[1], {"money": "1.00"}, alliance_id=ALLIANCE_ID).alliance_id == ALLIANCE_ID
+
+
+def test_a_sixth_open_withdrawal_is_refused_until_one_closes(world):
+    game, chimera = world
+    fund(game, chimera, ALICE)
+    opened = [chimera.create_withdrawal(ALICE[0], ALICE[1], {"money": "1.00"}) for _ in range(5)]
+    with pytest.raises(Conflict):
+        chimera.create_withdrawal(ALICE[0], ALICE[1], {"money": "1.00"})
+    game.send(opened[0].withdrawal_id)
+    chimera.confirm_withdrawal(opened[0].withdrawal_id, opened[0].code)
+    chimera.create_withdrawal(ALICE[0], ALICE[1], {"money": "1.00"})
+
+
+def test_an_answer_without_on_the_way_still_reads():
+    raw = {"accountid": "1", "discord_id": "2", "nation_id": 3, "custody": "chimera", "frozen": False, "balances": {"money": "5.00"}}
+    a = _account(raw)
+    assert a.on_the_way == {} and a.available == {"money": Decimal("5.00")}
+
+
+def test_the_client_names_its_own_version():
+    assert _headers("chim_x")["User-Agent"] == "chimerakit/" + __version__
 
 
 def test_the_same_request_id_acts_once(world):

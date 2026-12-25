@@ -12,7 +12,7 @@ import random
 import re
 import secrets
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Dict, List, Mapping, Optional, Sequence, Union
@@ -94,6 +94,7 @@ class PendingDeposit:
 
 @dataclass(frozen=True)
 class Account:
+    """`balances` still include what is held for withdrawals not sent yet. `on_the_way` is that part, and `available` is the rest: show a client `available`."""
     accountid: int
     discord_id: int
     nation_id: int
@@ -101,6 +102,12 @@ class Account:
     frozen: bool
     balances: Dict[str, Decimal]
     pending_deposits: List[PendingDeposit]
+    on_the_way: Dict[str, Decimal] = field(default_factory=dict)
+
+    @property
+    def available(self) -> Dict[str, Decimal]:
+        """What the client can take out now: `balances` less what is held for withdrawals that have not been sent yet."""
+        return {k: v - self.on_the_way.get(k, Decimal(0)) for k, v in self.balances.items()}
 
 
 @dataclass(frozen=True)
@@ -158,7 +165,7 @@ class Withdrawal:
 
 def _account(r):
     pending = [PendingDeposit(p["deposit_id"], _money_map(p["amounts"]), _when(p["expires_at"])) for p in r.get("pending_deposits", [])]
-    return Account(int(r["accountid"]), int(r["discord_id"]), r["nation_id"], r["custody"], r["frozen"], _money_map(r["balances"]), pending)
+    return Account(int(r["accountid"]), int(r["discord_id"]), r["nation_id"], r["custody"], r["frozen"], _money_map(r["balances"]), pending, _money_map(r.get("on_the_way", {})))
 
 
 def _deposit(r):
@@ -220,7 +227,7 @@ class _Calls:
         return self._do(_Call("GET", "/v1/handoffs/%d" % int(handoff_id), _handoff))
 
     def create_withdrawal(self, discord_id, nation_id, amounts, request_id=None, alliance_id=None):
-        """Takes the amounts from the client's balance at once. Chimera sends them to `alliance_id` when you give one, and to your registered
+        """Holds the amounts at once, so they cannot be spent twice. They come off the balance when the transfer is sent. Chimera sends them to `alliance_id` when you give one, and to your registered
         alliance when you do not. Always to an alliance, never to a nation."""
         request_id = request_id or new_request_id()
         body = {"request_id": request_id, "discord_id": _discord(discord_id), "nation_id": int(nation_id), "amounts": _amounts(amounts)}
@@ -246,7 +253,8 @@ def _base_url(url):
 def _headers(secret):
     if not secret:
         raise ValueError("Give your Chimera secret.")
-    return {"Authorization": "Bearer %s" % secret, "User-Agent": "chimerakit/0.1"}
+    from . import __version__           # here, because the package imports this module first
+    return {"Authorization": "Bearer %s" % secret, "User-Agent": "chimerakit/%s" % __version__}
 
 
 def _result(call, response):

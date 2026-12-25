@@ -1,130 +1,386 @@
 # chimerakit
 
-The Python client for the Chimera partner bank API. Your bank keeps its own bot and its own clients. Chimera holds the funds and the ledger.
+**The Python client for the Chimera partner bank API.** You run your own bank: your own bot, your own clients, your own Discord. Chimera holds the funds and keeps the ledger, so you don't have to.
 
-    pip install chimerakit
+```
+pip install chimerakit
+```
 
 Requires Python 3.9 or newer. MIT licensed.
 
-## Try it first, with no real funds
+Three calls get a client's funds in, and three get them back out. The rest of this page is the detail.
 
-The sandbox is a pretend Chimera on your own computer. It holds no real funds and needs no account:
+---
 
-    python examples/quickstart.py
+## How it works, in one minute
 
-To point your own bot at it, run `python -m chimerakit.sandbox`, then use this:
+Every movement of funds needs **two things to agree**, and either one alone does nothing:
+
+1. **An API call**, signed with your secret. It proves *who is asking*, and Chimera answers with a short **code**.
+2. **A transfer in the game**, alliance to alliance, carrying that code **as the whole note**. It proves *the funds are real*.
+
+Chimera watches your alliance's bank records. When a transfer shows up whose note is exactly a code it issued, for exactly the amounts it was told to expect, it credits the client. Until then nothing has happened, and nothing is lost.
+
+That is the whole design. A leaked secret cannot move funds on its own, and an in-game transfer with no matching call is just a transfer.
+
+```
+your bot  ──  create_deposit()  ──▶  Chimera  ──▶  code "K7FQ3MXB4RNT9WYZ"
+your bot  ──  send in game, note = that code  ──▶  Chimera's alliance
+Chimera   ──  sees both, credits the client  ──▶  get_deposit() == "credited"
+```
+
+---
+
+## Try it with no account and no real funds
+
+A pretend Chimera runs on your own computer. It gives the same answers as the real API, down to the status codes, and a test in Chimera's repository holds the two together. Copy this whole block and run it:
 
 ```python
 from chimerakit import Chimera
-from chimerakit.sandbox import SANDBOX_SECRET
+from chimerakit.sandbox import Sandbox, SANDBOX_SECRET
 
-chimera = Chimera(SANDBOX_SECRET, base_url="http://127.0.0.1:8099")
+with Sandbox() as box:                                   # a pretend Chimera, forgotten on exit
+    bank = Chimera(SANDBOX_SECRET, base_url=box.url)
+
+    # 1. open an account for one of your clients
+    bank.open_account(discord_id="110000000000000001", nation_id=111)
+
+    # 2. tell Chimera funds are coming, and get the code
+    deposit = bank.create_deposit(
+        discord_id="110000000000000001", nation_id=111,
+        amounts={"money": "250.00"},
+    )
+    print("send $250.00 with this as the whole note:", deposit.code)
+
+    # 3. in real life you now send it in the game. Here, act it out:
+    box.arrive(deposit.code, money="250.00")
+
+    print(bank.get_deposit(deposit.deposit_id).status)    # credited
+
+    page, _ = bank.accounts()
+    print(page[0].balances["money"])                      # 250.00
 ```
 
-The sandbox gives the same answers as the real API, and a test in Chimera's repository holds the two together. It has no `under_review` queue with staff behind it, and it never expires a code.
+The sandbox needs no secret of your own, reaches nothing outside your computer, and never expires a code. Run it as a server instead, and point a real bot at it:
 
-## Using it
+```
+python -m chimerakit.sandbox          # http://127.0.0.1:8099
+```
 
-`Chimera` is for a blocking program. `AsyncChimera` has the same methods for a Discord bot or anything on asyncio. See `examples/discord_bot.py`.
+---
 
-| Method | What it does |
+## Deposits: funds in
+
+```python
+deposit = bank.create_deposit(
+    discord_id="110000000000000001",
+    nation_id=111,
+    amounts={"money": "1000.00", "steel": "50"},
+)
+```
+
+You get back a `code`, an `alliance_id` to send to, the `amounts` to send, and an `expires_at`. Then:
+
+1. **Send exactly those amounts** in the game, from your registered alliance to Chimera's (`deposit.alliance_id`).
+2. **Put the code in the note, alone.** `K7FQ3MXB4RNT9WYZ` is credited. `deposit K7FQ3MXB4RNT9WYZ` is not.
+3. **Do it inside 30 minutes**, before `expires_at`.
+4. **Watch for it:** `bank.get_deposit(deposit.deposit_id).status` becomes `credited`.
+
+| Status | Means |
 |---|---|
-| `open_account(discord_id, nation_id)` | Opens an empty account. Harmless to repeat |
-| `accounts(after, limit)`, `iter_accounts()` | Your clients' balances, each with any deposits on the way |
-| `create_deposit(discord_id, nation_id, amounts, request_id)` | Says funds are coming, and gets the code |
-| `get_deposit(deposit_id)` | `waiting`, `credited`, `expired` or `under_review` |
-| `create_handoff(lines, request_id)` | One transfer for up to 500 clients |
-| `get_handoff(handoff_id)` | The same four statuses |
-| `create_withdrawal(discord_id, nation_id, amounts, request_id, alliance_id)` | Takes the amounts off the balance at once. `alliance_id` is optional |
-| `get_withdrawal(withdrawal_id)` | `processing`, `sent`, `completed`, `failed` or `under_review` |
-| `confirm_withdrawal(withdrawal_id, code)` | Says the funds reached your alliance |
+| `waiting` | Chimera is watching for the transfer |
+| `credited` | Done. The balance has moved |
+| `expired` | The 30 minutes ran out. Start a new deposit |
+| `under_review` | Something didn't line up. A person at Chimera settles it |
 
-### A deposit
+### The four things that trip people up
 
-1. `create_deposit` gives you a `code`, an `alliance_id` and `amounts`.
-2. Send exactly those amounts, in the game, from your registered alliance to Chimera (alliance 15065).
-3. The code must be the **whole note**, with nothing around it. A note like `deposit ABCD...` is not credited.
-4. Do it before `expires_at`. Funds that arrive late are not lost, but a person has to settle them.
-5. Watch `get_deposit` until it says `credited`.
+- **The note must be only the code.** No prefix, no suffix, no punctuation. This is the most common mistake by a wide margin.
+- **The amounts must match to the cent.** A cent short is not credited; it goes to `under_review`.
+- **It must come from your registered alliance.** A send from a nation, a trade, or another alliance is never credited automatically.
+- **One deposit per client at a time.** A second `create_deposit` for the same client while one is still open is refused with `Conflict`. Finish the first, or let it expire.
 
-Only a transfer from your registered alliance counts. Sends from a nation, by trade or from another alliance are never credited automatically.
+Nothing in that list loses funds. Anything that doesn't line up becomes `under_review`, and a person settles it.
 
-A client can have one deposit in progress at a time.
+---
 
-### A handoff
+## Handoffs: one transfer, many clients
 
-The tool for a raid: everything leaves your alliance in one transfer, and each client is credited their share.
+The tool for a raid. Everything leaves your alliance in a single transfer, and each client is credited their own share.
 
 ```python
 from chimerakit import Line
 
-handoff = chimera.create_handoff([
-    Line(discord_id="1100000000000000001", nation_id=111, amounts={"money": "250.00"}),
-    Line(discord_id="1100000000000000002", nation_id=222, amounts={"money": "750.00", "steel": "10"}),
+handoff = bank.create_handoff([
+    Line(discord_id="110000000000000001", nation_id=111, amounts={"money": "250.00"}),
+    Line(discord_id="110000000000000002", nation_id=222, amounts={"money": "750.00", "steel": "10"}),
 ])
+
+print("send", handoff.amounts, "with note", handoff.code)
 ```
 
-Send `handoff.amounts`, the total, with `handoff.code` as the whole note. It credits every line or none. Every client needs an account first, and a client frozen or unknown refuses the whole handoff. If the amounts differ by a cent, nobody is credited and a person settles it, so send the total exactly. Limits count the total.
+Send `handoff.amounts` — the total, already added up for you — with `handoff.code` as the whole note. Then watch `get_handoff(handoff.handoff_id)`, which carries the same four statuses as a deposit.
 
-A handoff doesn't stop a client depositing, and a client can be in more than one.
+**It credits every line or none.** If a client is frozen or unknown, the whole handoff is refused up front. If the total you send is off by a cent, nobody is credited and a person settles it. Up to 500 lines, and your limits count the total.
 
-### A withdrawal
+A handoff doesn't block a client's own deposit, and a client can be in more than one at a time.
 
-1. `create_withdrawal` takes the funds off the client's balance at once.
-2. Chimera sends them to an alliance, never to a client's nation: your registered alliance, or the one you name with `alliance_id`. The note is the withdrawal's `code`.
-3. When the status is `sent`, find the transfer in the receiving alliance's bank record and check that its note equals `code`.
-4. Pay your client, then call `confirm_withdrawal`.
-5. It becomes `completed` when your confirmation and the game's record agree.
+---
 
-A large withdrawal may wait for a person, and it stays `processing` or shows `under_review` while it does. Keep checking, and don't send a second one.
+## Withdrawals: funds out
 
-## Amounts
+**Chimera pays an alliance, and you pay your client.** It goes to your registered alliance unless you name another. Chimera never sends to a client's nation — that is deliberate, so your bank stays the only thing your clients ever deal with.
 
-Give amounts as `Decimal`, `int` or `str`, with at most two decimal places. A `float` is refused, because it has already been rounded. Amounts come back as `Decimal`.
+```python
+w = bank.create_withdrawal(
+    discord_id="110000000000000002", nation_id=222,
+    amounts={"money": "400.00"},
+)
+# 400.00 is now held: the client can't spend it again
+```
 
-The names are `money`, `food`, `coal`, `oil`, `uranium`, `lead`, `iron`, `bauxite`, `gasoline`, `munitions`, `steel` and `aluminum`.
+1. **The hold is immediate.** `create_withdrawal` holds the funds in the same transaction that records the payout, so there is no window in which the client could spend them twice. Until the transfer is sent they still count in `balances`, and also show in `on_the_way`. **Show your client `account.available`**, which leaves them out.
+2. **Chimera sends to the alliance**, with `w.code` as the note. When that is done, the status becomes `sent` and the funds come off the balance.
+3. **Check it yourself before you pay anyone.** Find the transfer in the receiving alliance's bank record and confirm its note equals `w.code`. This is your half of the handshake, and it is what stops you paying out against a transfer that never arrived.
+4. **Pay your client** out of your alliance, however your bank normally does it.
+5. **Tell Chimera:** `bank.confirm_withdrawal(w.withdrawal_id, w.code)`. Saying it twice is harmless.
+6. It becomes `completed` once your confirmation and the game's own record agree.
 
-## Retries
+```python
+w = bank.get_withdrawal(w.withdrawal_id)
+if w.status == "sent":
+    # ... you found the transfer, its note == w.code, and you paid your client
+    bank.confirm_withdrawal(w.withdrawal_id, w.code)
+```
 
-Failed calls are tried again automatically, up to four tries in all, and a retry cannot act twice. Each deposit, handoff and withdrawal carries a request ID, and Chimera acts on an ID once.
-
-If you let the client make the ID, it still protects its own retries. To be safe across a crash, make the ID yourself with `new_request_id()`, save it, and only then make the call.
-
-If the tries run out you get `Unavailable`. **That doesn't mean the call failed.** It means there was no clear answer. Repeat the call with `e.request_id`, and never with a new ID: a new ID on a withdrawal could take the funds twice.
-
-Using an ID again with different details is refused with `Conflict`.
-
-## Errors
-
-Each one has `status` and `request_id`, and they all come from `ChimeraError`.
-
-| Error | Means | What to do |
+| Status | Means | What to do |
 |---|---|---|
-| `AccessDenied` | Wrong or revoked secret, or your bank isn't switched on | Don't retry. Talk to Chimera |
-| `LimitExceeded` | Over your bank's limit for one transfer or the day | Don't retry. Limits are set by Chimera |
-| `NotFound` | Missing, or not yours | Don't retry |
-| `Conflict` | Frozen, not enough funds, a deposit in progress, an ID reused | Read the message |
-| `InvalidRequest` | The request itself is wrong | Fix it |
-| `RateLimited` | Over 300 calls a minute, after the retries | Slow down |
-| `Unavailable` | No clear answer, after the retries | Repeat with the same ID |
+| `processing` | Held, not yet sent | Keep checking. Don't send another |
+| `sent` | Sent to the alliance | Verify the note, pay your client, then confirm |
+| `completed` | Your confirmation and the game record agree | Nothing |
+| `under_review` | A person at Chimera is settling it | Nothing. Ask Chimera if it sits there |
+| `failed` | It was not sent. The hold is lifted, and the client still has the funds | Make a new withdrawal, with a new request ID, if the client still wants it |
 
-## Your secret
+**Two notes.** A withdrawal can stay at `processing`, or show `under_review` while a person approves it, as a large one may. Keep checking, and don't send a second one. And `confirm_withdrawal` is refused with `Conflict` until the status is `sent` — you cannot confirm something that hasn't gone out.
 
-Treat it like a key to your clients' funds, because it is one. Keep it in an environment variable. Never commit it or log it. If it leaks, tell Chimera at once: it can be replaced in seconds, and your clients' balances don't change. The client refuses to send it anywhere but HTTPS, apart from this computer for the sandbox, and it doesn't follow redirects.
+A client may have **five withdrawals in progress at once**. A sixth is refused with `Conflict`.
 
 ### Naming the alliance
 
 ```python
-withdrawal = chimera.create_withdrawal(discord_id, nation_id, {"money": "1000000"}, alliance_id=4242)
+w = bank.create_withdrawal(discord_id, nation_id, {"money": "1000000"}, alliance_id=4242)
 ```
 
-There is no list to be on and no extra approval, so check the number before you call: funds sent to the wrong alliance cannot
-be pulled back by Chimera. Take the number from a source you trust, never straight from a client's message. A retry with the
-same request ID must name the same alliance.
+Leave `alliance_id` out to use your registered alliance. There is no list to be on and no extra approval, so check the number before you call: funds sent to the wrong alliance cannot be pulled back by Chimera. Take the number from a source you trust, never straight from a client's message. A retry with the same request ID must name the same alliance.
+
+Chimera can limit a bank to its own alliance. Naming another is then refused with `Conflict`.
+
+---
+
+## Accounts and balances
+
+```python
+account = bank.open_account(discord_id="110000000000000001", nation_id=111)
+```
+
+Opening an account is harmless to repeat — you get the existing one back. A new account starts empty. Every client needs one before they can deposit, be in a handoff, or withdraw.
+
+To walk every client you have, use `iter_accounts()` and let the paging happen for you:
+
+```python
+for account in bank.iter_accounts():
+    print(account.discord_id, account.available["money"], account.frozen)
+```
+
+If you'd rather page by hand, `accounts()` hands back a **two-tuple**, not a list:
+
+```python
+page, after = bank.accounts()
+while True:
+    for account in page:
+        ...
+    if after is None:
+        break
+    page, after = bank.accounts(after=after)
+```
+
+An `Account` carries `accountid`, `discord_id`, `nation_id`, `custody`, `frozen`, `balances`, `on_the_way`, `available` and `pending_deposits`.
+
+| Field | Means |
+|---|---|
+| `balances` | Everything in the account, including funds held for a withdrawal that hasn't been sent |
+| `on_the_way` | The held part. Only names with something held are listed |
+| `available` | `balances` less `on_the_way`: what the client can take out now |
+
+---
+
+## Amounts
+
+Pass amounts as `Decimal`, `int` or `str`, with at most two decimal places. **A `float` is refused**, because by the time you hand one over it has already been rounded, and this is a bank. Amounts always come back as `Decimal`.
+
+```python
+{"money": "1000.00"}            # good
+{"money": Decimal("1000.00")}   # good
+{"money": 1000}                 # good
+{"money": 1000.00}              # TypeError, on purpose
+```
+
+The twelve names are `money`, `food`, `coal`, `oil`, `uranium`, `lead`, `iron`, `bauxite`, `gasoline`, `munitions`, `steel` and `aluminum`. Leave out anything you aren't sending; a zero is refused.
+
+---
+
+## When a call goes wrong
+
+Every error carries `status` and `request_id`, and all of them come from `ChimeraError`.
+
+```python
+from chimerakit import Conflict, Unavailable
+
+try:
+    w = bank.create_withdrawal(discord_id=..., nation_id=..., amounts={"money": "10.00"})
+except Conflict as e:
+    print("cannot right now:", e)           # frozen, short of funds, too many in progress
+except Unavailable as e:
+    w = bank.create_withdrawal(..., request_id=e.request_id)    # SAME id, never a new one
+```
+
+| Error | Means | What to do |
+|---|---|---|
+| `AccessDenied` | Wrong, revoked or expired secret; a scope you don't have; or your bank isn't switched on | Don't retry. Talk to Chimera |
+| `LimitExceeded` | Over your bank's limit for one transfer, or for the day | Don't retry. Chimera sets the limits |
+| `NotFound` | Missing, or not yours | Don't retry |
+| `Conflict` | Can't go ahead as things stand — frozen, short of funds, a deposit already open, an ID reused | Read the message |
+| `InvalidRequest` | The request itself is wrong | Fix it |
+| `RateLimited` | Over 300 calls a minute, after the retries | Slow down |
+| `Unavailable` | No clear answer, after the retries | Repeat with the **same** request ID |
+
+---
+
+## Retries, and why they're safe
+
+Failed calls are retried for you, four tries in all, with a pause that grows. Anything that creates something carries a **request ID**, and Chimera acts on an ID exactly once — so a retry can never deposit or withdraw twice.
+
+`Unavailable` is the one to understand. **It does not mean the call failed.** It means there was no clear answer. Repeat the call with `e.request_id`:
+
+```python
+try:
+    w = bank.create_withdrawal(discord_id=..., nation_id=..., amounts={"money": "10.00"})
+except Unavailable as e:
+    w = bank.create_withdrawal(discord_id=..., nation_id=..., amounts={"money": "10.00"},
+                               request_id=e.request_id)
+```
+
+Never retry with a fresh ID. A new ID on a withdrawal is a *second* withdrawal, and it will take your client's funds again.
+
+To be safe across a crash, and not just a timeout, make the ID yourself, write it down, and only then call:
+
+```python
+from chimerakit import new_request_id
+
+rid = new_request_id()
+save_somewhere(rid)                        # a row in your own database
+bank.create_withdrawal(..., request_id=rid)
+```
+
+Reusing an ID with different details is refused with `Conflict`, which is how you find out you crossed two requests.
+
+---
+
+## Your secret
+
+Treat it as a key to your clients' funds, because that is what it is.
+
+```python
+import os
+from chimerakit import Chimera
+
+bank = Chimera(os.environ["CHIMERA_SECRET"], base_url="https://api.projectimagite.com")
+```
+
+Keep it in an environment variable. Never commit it, never log it, never put it in a Discord message. The client refuses to send it anywhere but HTTPS — the one exception is your own computer, for the sandbox — and it does not follow redirects.
+
+Your secret begins `chim_`. Chimera stores only a hash of it, so nobody there can read it back to you: a lost secret is replaced, not recovered. **If it leaks, tell Chimera at once.** Replacing it takes seconds, and your clients' balances do not change.
+
+### What your secret is allowed to do
+
+A secret carries **scopes**. Chimera decides which yours has; you cannot change them yourself.
+
+| Scope | Lets you call |
+|---|---|
+| `balances` | `accounts`, `iter_accounts` |
+| `deposits` | `open_account`, `create_deposit`, `get_deposit`, `create_handoff`, `get_handoff` |
+| `withdrawals` | `create_withdrawal`, `get_withdrawal`, `confirm_withdrawal` |
+| `transfers` | Reserved for moving funds between clients. No method uses it yet |
+
+A call outside your scopes fails with `AccessDenied` — and so does a wrong secret, a revoked one, an expired one, and a bank that is switched off. **They are deliberately the same error.** It tells you nothing about which, so a stolen secret learns nothing by probing. If you get `AccessDenied` and believe you shouldn't have, ask Chimera; retrying never helps.
+
+---
+
+## Every method
+
+| Method | What it does |
+|---|---|
+| `open_account(discord_id, nation_id)` | Opens an empty account. Harmless to repeat |
+| `iter_accounts()` | Every client and balance as one sequence, paging for you. **Use this one** |
+| `accounts(after, limit)` | One page by hand. Returns `(accounts, after)` — pass `after` back, or it is `None` at the end |
+| `create_deposit(discord_id, nation_id, amounts, request_id)` | Says funds are coming, and gets the code |
+| `get_deposit(deposit_id)` | `waiting`, `credited`, `expired`, `under_review` |
+| `create_handoff(lines, request_id)` | One transfer split across up to 500 clients |
+| `get_handoff(handoff_id)` | The same four statuses |
+| `create_withdrawal(discord_id, nation_id, amounts, request_id, alliance_id)` | Holds the client's funds at once, and queues the payout to your alliance, or to `alliance_id` |
+| `get_withdrawal(withdrawal_id)` | `processing`, `sent`, `completed`, `failed`, `under_review` |
+| `confirm_withdrawal(withdrawal_id, code)` | Your word that the funds reached you |
+| `health()` | `True` if the API is answering |
+
+---
+
+## For a Discord bot: the async client
+
+`AsyncChimera` has exactly the same methods, awaited. Both clients are built from one shared description of every call, so the two cannot drift apart.
+
+```python
+import os
+from chimerakit import AsyncChimera
+
+async def run():
+    async with AsyncChimera(os.environ["CHIMERA_SECRET"],
+                            base_url="https://api.projectimagite.com") as bank:
+        deposit = await bank.create_deposit(discord_id="110000000000000001", nation_id=111,
+                                            amounts={"money": "100"})
+        print(deposit.code)
+
+        async for account in bank.iter_accounts():
+            print(account.discord_id, account.balances["money"])
+```
+
+Use `Chimera` for a script or a worker, and `AsyncChimera` for a Discord bot or anything else on asyncio.
+
+---
+
+## Going live
+
+1. Build and test the whole thing against `python -m chimerakit.sandbox`. You need nothing from Chimera to start.
+2. Ask Chimera to register your bank. You give them your **alliance ID** and your Discord server; they give you a secret and set your limits.
+3. Put the secret in an environment variable, and point `base_url` at `https://api.projectimagite.com`.
+4. Check `bank.health()`, then open one account for yourself.
+5. Run one small real deposit end to end before you let a client near it.
+6. Keep your request IDs in your own database. It is the one piece of bookkeeping that is yours, and the one that saves you after a crash.
+
+Two worked examples, `quickstart.py` and `discord_bot.py`, come with the source archive rather than the installed package. To get them without the repository:
+
+```
+pip download --no-binary :all: --no-deps chimerakit
+```
+
+Questions, a leaked secret, a withdrawal stuck under review, or a limit that is too low: talk to Chimera.
+
+---
 
 ## Development
 
-    pip install -e ".[test]"
-    pytest
+```
+pip install -e ".[test]"
+pytest
+```
 
 Releases are built and published by GitHub Actions when a `v*` tag is pushed (see `.github/workflows/release.yml`).
