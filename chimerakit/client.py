@@ -112,7 +112,7 @@ class Account:
 
 @dataclass(frozen=True)
 class Deposit:
-    """Send exactly `amounts` from your registered alliance to Chimera, with `code` as the WHOLE note, nothing around it, before `expires_at`. `status` is waiting, credited, expired or under_review."""
+    """Send exactly `amounts` from `alliance_id`, your registered alliance, to `send_to_alliance_id`, Chimera's, with `code` as the WHOLE note, nothing around it, before `expires_at`. `status` is waiting, credited, expired or under_review."""
     deposit_id: int
     accountid: int
     discord_id: int
@@ -124,6 +124,7 @@ class Deposit:
     created_at: datetime
     expires_at: datetime
     repeat: bool
+    send_to_alliance_id: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -136,7 +137,7 @@ class HandoffLine:
 
 @dataclass(frozen=True)
 class Handoff:
-    """One transfer for many clients. Send exactly `amounts`, the total, with `code` as the whole note. It credits every line or none. `status` is as for a Deposit."""
+    """One transfer for many clients. Send exactly `amounts`, the total, from `alliance_id` to `send_to_alliance_id`, with `code` as the whole note. It credits every line or none. `status` is as for a Deposit."""
     handoff_id: int
     alliance_id: int
     code: str
@@ -146,6 +147,7 @@ class Handoff:
     created_at: datetime
     expires_at: datetime
     repeat: bool
+    send_to_alliance_id: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -169,12 +171,12 @@ def _account(r):
 
 
 def _deposit(r):
-    return Deposit(r["deposit_id"], int(r["accountid"]), int(r["discord_id"]), r["nation_id"], r["alliance_id"], r["code"], _money_map(r["amounts"]), r["status"], _when(r["created_at"]), _when(r["expires_at"]), r["repeat"])
+    return Deposit(r["deposit_id"], int(r["accountid"]), int(r["discord_id"]), r["nation_id"], r["alliance_id"], r["code"], _money_map(r["amounts"]), r["status"], _when(r["created_at"]), _when(r["expires_at"]), r["repeat"], r.get("send_to_alliance_id"))
 
 
 def _handoff(r):
     lines = [HandoffLine(int(x["accountid"]), int(x["discord_id"]), x["nation_id"], _money_map(x["amounts"])) for x in r["lines"]]
-    return Handoff(r["handoff_id"], r["alliance_id"], r["code"], _money_map(r["amounts"]), lines, r["status"], _when(r["created_at"]), _when(r["expires_at"]), r["repeat"])
+    return Handoff(r["handoff_id"], r["alliance_id"], r["code"], _money_map(r["amounts"]), lines, r["status"], _when(r["created_at"]), _when(r["expires_at"]), r["repeat"], r.get("send_to_alliance_id"))
 
 
 def _withdrawal(r):

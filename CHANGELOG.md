@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0 (2026-12-25)
+
+- `Deposit.send_to_alliance_id` and `Handoff.send_to_alliance_id`: the alliance to send the funds **to**, which is Chimera's (15065).
+  `alliance_id` is unchanged: it is the alliance they must come **from**, your registered one. The sandbox returns it too.
+
 ## 0.2.0 (2026-12-25)
 
 - `create_withdrawal(..., alliance_id=...)`: name the alliance Chimera sends a withdrawal to. Leave it out to use your

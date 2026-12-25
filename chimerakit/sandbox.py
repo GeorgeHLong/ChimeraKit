@@ -27,7 +27,8 @@ from urllib.parse import parse_qs, urlsplit
 from .client import CENTS, RESOURCES
 
 SANDBOX_SECRET = "chim_sandbox_not-a-real-secret"
-ALLIANCE_ID = 1000
+ALLIANCE_ID = 1000                  # your registered alliance, in the sandbox
+CHIMERA_ALLIANCE_ID = 15065         # where deposits and handoffs go, as on the real API
 CODE_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 WINDOW_MINUTES = 30
 MAX_PAGE = 500
@@ -108,12 +109,13 @@ class Sandbox:
 
     def _deposit_view(self, r, repeat=False):
         a = r["lines"][0][0]
-        return {"deposit_id": r["id"], "accountid": str(a["accountid"]), "discord_id": str(a["discord_id"]), "nation_id": a["nation_id"], "alliance_id": self.alliance_id, "code": r["code"],
+        return {"deposit_id": r["id"], "accountid": str(a["accountid"]), "discord_id": str(a["discord_id"]), "nation_id": a["nation_id"], "alliance_id": self.alliance_id,
+                "send_to_alliance_id": CHIMERA_ALLIANCE_ID, "code": r["code"],
                 "amounts": _text(r["amounts"]), "status": r["status"], "created_at": r["created_at"].isoformat(), "expires_at": r["expires_at"].isoformat(), "repeat": repeat}
 
     def _handoff_view(self, r, repeat=False):
         lines = [{"accountid": str(a["accountid"]), "discord_id": str(a["discord_id"]), "nation_id": a["nation_id"], "amounts": _text(m)} for a, m in r["lines"]]
-        return {"handoff_id": r["id"], "alliance_id": self.alliance_id, "code": r["code"], "amounts": _text(r["amounts"]), "lines": lines, "status": r["status"],
+        return {"handoff_id": r["id"], "alliance_id": self.alliance_id, "send_to_alliance_id": CHIMERA_ALLIANCE_ID, "code": r["code"], "amounts": _text(r["amounts"]), "lines": lines, "status": r["status"],
                 "created_at": r["created_at"].isoformat(), "expires_at": r["expires_at"].isoformat(), "repeat": repeat}
 
     def _withdrawal_view(self, r, repeat=False):
