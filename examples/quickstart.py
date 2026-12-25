@@ -31,7 +31,7 @@ def main():
         game.arrive(handoff.code, money="1000.00", steel="10")           # IN THE GAME: the total, with the code as the whole note
         print("handoff:", chimera.get_handoff(handoff.handoff_id).status)
 
-        # A withdrawal comes off the balance at once, and goes to your alliance, never to a client.
+        # A withdrawal is held at once, comes off the balance when it is sent, and goes to your alliance, never to a client.
         withdrawal = chimera.create_withdrawal(ALICE.discord_id, ALICE.nation_id, {"money": "500.00"})
         game.send(withdrawal.withdrawal_id)                              # Chimera's worker does this
         print("withdrawal:", chimera.get_withdrawal(withdrawal.withdrawal_id).status)

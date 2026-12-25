@@ -12,7 +12,8 @@ In real use the funds move in the game. Here you act that out by hand:
 
 In Python, use the same two steps directly: `sandbox.arrive(code, money="100.00")` and `sandbox.send(withdrawal_id)`.
 
-Every answer has the same shape and status as the real API, and a test in Chimera's own repository holds the two together. Set `transfer_limit` and `daily_limit` to try your limit errors.
+Every answer has the same shape and status as the real API, and a test in Chimera's own repository holds the two together. Set `transfer_limit` and `daily_limit` to try your limit errors, and
+`own_alliance_only` to try a bank whose withdrawals may only go to its registered alliance.
 """
 import argparse
 import json
@@ -31,6 +32,8 @@ CODE_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 WINDOW_MINUTES = 30
 MAX_PAGE = 500
 MAX_LINES = 500
+OPEN_WITHDRAWAL_LIMIT = 5                               # withdrawals one client may have in progress at once
+OPEN_WITHDRAWAL_STATUSES = ("processing", "sent")       # not yet closed, so they still count against the limit
 
 
 class _Refused(Exception):
@@ -57,8 +60,9 @@ def _parse(amounts):
 class Sandbox:
     """The pretend bank and its web server. Use `with Sandbox() as s:` and give a client s.url."""
 
-    def __init__(self, port=0, alliance_id=ALLIANCE_ID, transfer_limit=Decimal(10) ** 12, daily_limit=Decimal(10) ** 13):
+    def __init__(self, port=0, alliance_id=ALLIANCE_ID, transfer_limit=Decimal(10) ** 12, daily_limit=Decimal(10) ** 13, own_alliance_only=False):
         self.alliance_id, self.transfer_limit, self.daily_limit = alliance_id, Decimal(transfer_limit), Decimal(daily_limit)
+        self.own_alliance_only = own_alliance_only
         self.lock = threading.RLock()
         self.accounts, self.requests, self.used, self.next_id = {}, {}, {}, 1
         self.server = ThreadingHTTPServer(("127.0.0.1", port), _handler(self))
@@ -95,7 +99,8 @@ class Sandbox:
         return r["status"]
 
     def _account_view(self, a, with_pending=False):
-        view = {"accountid": str(a["accountid"]), "discord_id": str(a["discord_id"]), "nation_id": a["nation_id"], "custody": "chimera", "frozen": a["frozen"], "balances": {k: str(a["balances"][k]) for k in RESOURCES}}
+        view = {"accountid": str(a["accountid"]), "discord_id": str(a["discord_id"]), "nation_id": a["nation_id"], "custody": "chimera", "frozen": a["frozen"], "balances": {k: str(a["balances"][k]) for k in RESOURCES},
+                "on_the_way": {k: str(v) for k, v in a["held"].items() if v}}
         if with_pending:
             view["pending_deposits"] = [{"deposit_id": r["id"], "amounts": _text(amounts), "expires_at": r["expires_at"].isoformat()} for r in self.requests.values() if r["status"] == "waiting"
                                         for acct, amounts in r["lines"] if acct is a]
@@ -140,7 +145,8 @@ class Sandbox:
         if a is not None and a["nation_id"] != nation or any(x["nation_id"] == nation and x["discord_id"] != d for x in self.accounts.values()):
             raise _Refused(422, "That Discord ID and nation do not match this bank's records.")
         if a is None:
-            a = self.accounts[d] = {"accountid": 1000000 + len(self.accounts), "discord_id": d, "nation_id": nation, "frozen": False, "balances": {k: Decimal("0.00") for k in RESOURCES}}
+            a = self.accounts[d] = {"accountid": 1000000 + len(self.accounts), "discord_id": d, "nation_id": nation, "frozen": False, "balances": {k: Decimal("0.00") for k in RESOURCES},
+                                     "held": {k: Decimal("0.00") for k in RESOURCES}}
         return self._account_view(a)
 
     def list_accounts(self, after, limit):
@@ -193,6 +199,8 @@ class Sandbox:
         destination = body.get("alliance_id")
         if destination is not None and (not isinstance(destination, int) or isinstance(destination, bool) or destination <= 0):
             raise _Refused(422, "Invalid request.")
+        if self.own_alliance_only and destination is not None and destination != self.alliance_id:
+            raise _Refused(409, "This bank can only send to its own alliance.")
         again = self._repeat(key)
         if again:
             a = again["lines"][0][0]
@@ -204,10 +212,12 @@ class Sandbox:
         if a["frozen"]:
             raise _Refused(409, "That account is frozen.")
         self._limits("withdraw", amounts)
-        if any(a["balances"][k] < v for k, v in amounts.items()):
+        if sum(1 for r in self.requests.values() if r["group"] == "withdraw" and r["status"] in OPEN_WITHDRAWAL_STATUSES and r["lines"][0][0] is a) >= OPEN_WITHDRAWAL_LIMIT:
+            raise _Refused(409, "That client already has %d withdrawals in progress." % OPEN_WITHDRAWAL_LIMIT)
+        if any(a["balances"][k] - a["held"][k] < v for k, v in amounts.items()):
             raise _Refused(409, "That account does not hold enough.")
         for k, v in amounts.items():
-            a["balances"][k] -= v
+            a["held"][k] += v
         r = self._new("withdrawal", "withdraw", [(a, amounts)], amounts, key)
         r["destination"] = destination
         return self._withdrawal_view(r)
@@ -242,11 +252,16 @@ class Sandbox:
             return {"status": "credited", "reason": None}
 
     def send(self, withdrawal_id):
-        """Chimera sends the withdrawal. Check `code` against your in-game record, then confirm."""
+        """Chimera sends the withdrawal, and the held amounts come off the balance. Check `code` against your in-game record, then confirm."""
         with self.lock:
             r = self._find("withdrawal", withdrawal_id, "That withdrawal was not found.")
-            r["status"] = "sent"
-            return {"status": "sent", "code": r["code"]}
+            if r["status"] == "processing":             # sending twice must not take the funds twice, or reopen a completed one
+                a, amounts = r["lines"][0]
+                for k, v in amounts.items():
+                    a["held"][k] -= v
+                    a["balances"][k] -= v
+                r["status"] = "sent"
+            return {"status": r["status"], "code": r["code"]}
 
 
 def _handler(box):

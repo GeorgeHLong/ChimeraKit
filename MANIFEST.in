@@ -1,0 +1,2 @@
+recursive-include examples *.py *.md *.txt .env.example
+include CHANGELOG.md
