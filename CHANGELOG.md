@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 (unreleased)
+## 0.2.0 (2026-12-25)
 
 - `create_withdrawal(..., alliance_id=...)`: name the alliance Chimera sends a withdrawal to. Leave it out to use your
   registered alliance, as before. A retry with the same request ID must name the same alliance.
