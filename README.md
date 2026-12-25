@@ -79,9 +79,9 @@ deposit = bank.create_deposit(
 )
 ```
 
-You get back a `code`, the `alliance_id` to send **from** (your registered alliance), the `amounts` to send, and an `expires_at`. Then:
+You get back a `code`, the `alliance_id` to send **from** (your registered alliance), the `send_to_alliance_id` to send **to** (Chimera's), the `amounts` to send, and an `expires_at`. Then:
 
-1. **Send exactly those amounts** in the game, from your registered alliance (`deposit.alliance_id`) to Chimera, alliance **15065**.
+1. **Send exactly those amounts** in the game, from your registered alliance (`deposit.alliance_id`) to Chimera, alliance **15065** (`deposit.send_to_alliance_id`).
 2. **Put the code in the note, alone.** `K7FQ3MXB4RNT9WYZ` is credited. `deposit K7FQ3MXB4RNT9WYZ` is not.
 3. **Do it inside 30 minutes**, before `expires_at`.
 4. **Watch for it:** `bank.get_deposit(deposit.deposit_id).status` becomes `credited`.

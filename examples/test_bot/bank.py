@@ -10,7 +10,6 @@ import sqlite3
 from chimerakit import AsyncChimera, ChimeraError, Conflict, Line, Unavailable, new_request_id
 from chimerakit.sandbox import SANDBOX_SECRET, Sandbox
 
-CHIMERA_ALLIANCE = 15065
 
 
 class Refused(Exception):
@@ -88,7 +87,7 @@ class Bank:
         if self.box:
             return "Code: `%s`\nNext: `/arrive %s` acts out the in-game transfer." % (made.code, made.code)
         return ("In the game, send exactly that from alliance %d to Chimera (alliance %d), with this as the whole note:\n`%s`\nDo it before <t:%d:t>, then check it with `/status %s %d`."
-                % (made.alliance_id, CHIMERA_ALLIANCE, made.code, made.expires_at.timestamp(), kind, number))
+                % (made.alliance_id, made.send_to_alliance_id, made.code, made.expires_at.timestamp(), kind, number))
 
     # -- the commands --------------------------------------------------------
     async def open(self, who, nation_id):

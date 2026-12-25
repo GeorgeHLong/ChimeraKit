@@ -6,7 +6,7 @@ import pytest
 
 from chimerakit import AccessDenied, AsyncChimera, Chimera, Conflict, Line, LimitExceeded, NotFound, new_request_id
 from chimerakit import __version__
-from chimerakit.client import _account, _headers
+from chimerakit.client import _account, _deposit, _headers
 from chimerakit.sandbox import ALLIANCE_ID, SANDBOX_SECRET, Sandbox
 
 ALICE = ("1100000000000000001", 111)
@@ -45,6 +45,7 @@ def test_a_deposit_is_credited_only_when_the_exact_transfer_arrives(world):
     game, chimera = world
     d = chimera.create_deposit(ALICE[0], ALICE[1], {"money": Decimal("1000.00")})
     assert d.alliance_id == ALLIANCE_ID and len(d.code) == 16
+    assert d.send_to_alliance_id == chimera.get_deposit(d.deposit_id).send_to_alliance_id == 15065          # from yours, to Chimera's
     assert chimera.get_deposit(d.deposit_id).status == "waiting"
     game.arrive(d.code, money="1000.00")
     assert chimera.get_deposit(d.deposit_id).status == "credited"
@@ -64,6 +65,7 @@ def test_a_wrong_note_sender_or_amount_is_held_not_credited(world, mistake):
 def test_a_handoff_credits_every_line(world):
     game, chimera = world
     h = chimera.create_handoff([Line(ALICE[0], ALICE[1], {"money": "250.00"}), Line(BOB[0], BOB[1], {"money": "750.00", "steel": "10"})])
+    assert h.alliance_id == ALLIANCE_ID and h.send_to_alliance_id == chimera.get_handoff(h.handoff_id).send_to_alliance_id == 15065
     game.arrive(h.code, money="1000.00", steel="10")
     assert chimera.get_handoff(h.handoff_id).status == "credited"
     assert balance(chimera, ALICE) == Decimal("250.00") and balance(chimera, BOB, "steel") == Decimal("10.00")
@@ -180,3 +182,10 @@ def test_the_async_client_does_the_same():
         game.arrive(d.code, money="10.00")
         with Chimera(SANDBOX_SECRET, base_url=game.url) as chimera:
             assert chimera.get_deposit(d.deposit_id).status == "credited"
+
+
+def test_an_answer_without_the_new_field_still_reads():
+    old = {"deposit_id": 1, "accountid": "5", "discord_id": "9", "nation_id": 7, "alliance_id": 1000, "code": "A" * 16, "amounts": {"money": "1.00"}, "status": "waiting",
+           "created_at": "2026-12-25T20:00:00+00:00", "expires_at": "2026-12-25T20:30:00+00:00", "repeat": False}
+    assert _deposit(old).send_to_alliance_id is None
+    assert _deposit(dict(old, send_to_alliance_id=15065)).send_to_alliance_id == 15065
